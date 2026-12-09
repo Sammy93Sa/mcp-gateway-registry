@@ -24,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
+from posthog.integrations.asgi import PosthogASGIMiddleware
 
 from registry.api.agent_routes import router as agent_router
 from registry.api.ans_routes import router as ans_router
@@ -89,6 +90,12 @@ from registry.core.config import (
 )
 from registry.core.metrics import DEPLOYMENT_MODE_INFO
 from registry.core.nginx_service import PROXY_ROUTE_PREFIXES, nginx_service
+from registry.core.posthog_client import create_posthog_client
+from registry.core.posthog_logs import (
+    posthog_logger,
+    setup_posthog_logs,
+    shutdown_posthog_logs,
+)
 from registry.core.telemetry import (
     initialize_telemetry,
     send_startup_ping,
@@ -970,6 +977,14 @@ async def lifespan(app: FastAPI):
             await openapi_mcp_reconciler.warn_if_disabled_with_records()
 
         logger.info("All services initialized successfully!")
+        posthog_logger.info(
+            "registry_started",
+            extra={
+                "deployment_mode": settings.deployment_mode.value,
+                "registry_mode": settings.registry_mode.value,
+                "version": __version__,
+            },
+        )
 
         # Initialize and send anonymous startup telemetry (opt-out: MCP_TELEMETRY_DISABLED=1)
         await initialize_telemetry()
@@ -1042,10 +1057,27 @@ async def lifespan(app: FastAPI):
         from registry.utils.url_guard import aclose_shared_clients
 
         await aclose_shared_clients()
+
+        # Flush queued PostHog logs and events; analytics must never fail shutdown.
+        posthog_logger.info("registry_shutdown", extra={"version": __version__})
+        shutdown_posthog_logs()
+        _posthog = getattr(app.state, "posthog", None)
+        if _posthog is not None:
+            try:
+                _posthog.flush()
+            except Exception as exc:
+                logger.warning(f"PostHog flush failed during shutdown: {exc}")
         logger.info("Shutdown completed successfully!")
     except Exception as e:
         logger.error(f"❌ Error during shutdown: {e}", exc_info=True)
 
+
+# Create the PostHog client where the app is built (middleware cannot be added
+# once the app has started). None when POSTHOG_PROJECT_TOKEN is not configured.
+posthog_client = create_posthog_client()
+
+# PostHog Logs: exports only the dedicated posthog_logger (not the app's loggers).
+setup_posthog_logs()
 
 # Create FastAPI application
 app = FastAPI(
@@ -1264,6 +1296,12 @@ if settings.audit_log_enabled:
 # nothing. When it refused a duplicated session cookie, it also adds the expiry
 # of both session cookie variants to whatever response the request gets.
 app.add_middleware(SessionCookieIsolationMiddleware)
+
+# PostHog request context + automatic capture of unhandled route exceptions.
+app.state.posthog = posthog_client
+if posthog_client is not None:
+    app.add_middleware(PosthogASGIMiddleware, client=posthog_client)
+    logger.info("Registered PosthogASGIMiddleware")
 
 # Register API routers with /api prefix
 app.include_router(system_router, tags=["System"])  # /api/version, /api/stats

@@ -9,6 +9,7 @@ from typing import (
 )
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from posthog import Posthog
 from pydantic import BaseModel, Field
 
 from ..audit import set_audit_action
@@ -20,6 +21,7 @@ from ..auth.dependencies import nginx_proxied_auth
 from ..auth.tool_filter import filter_tools_for_user, tool_allowed_for_user
 from ..constants import DeploymentType
 from ..core.config import DeploymentMode, RegistryMode, settings
+from ..core.posthog_client import get_posthog
 from ..repositories.factory import get_search_repository, get_skill_repository
 from ..repositories.interfaces import SearchRepositoryBase
 from ..services.agent_service import agent_service
@@ -773,6 +775,7 @@ async def semantic_search(
     request: SemanticSearchRequest,
     user_context: Annotated[dict, Depends(nginx_proxied_auth)],
     search_repo: SearchRepositoryBase = Depends(get_search_repo),
+    posthog_client: Posthog | None = Depends(get_posthog),
 ) -> SemanticSearchResponse:
     """
     Run a semantic search against MCP servers (and their tools) using DocumentDB vector search.
@@ -838,6 +841,20 @@ async def semantic_search(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Semantic search is temporarily unavailable. Please try again later.",
         ) from exc
+
+    if posthog_client:
+        posthog_client.capture(
+            "registry_search_performed",
+            properties={
+                "query_length": len(effective_query),
+                "tag_count": len(required_tags),
+                "entity_types": list(request.entity_types or ["mcp_server", "tool"]),
+                "max_results": request.max_results,
+                "result_count": sum(
+                    len(v) for v in raw_results.values() if isinstance(v, list)
+                ),
+            },
+        )
 
     # Extract base URL from request for endpoint URL computation
     # Use X-Forwarded-Proto and X-Forwarded-Host if behind proxy, otherwise use request URL

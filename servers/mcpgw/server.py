@@ -10,11 +10,14 @@ Supports two auth modes:
 """
 
 import asyncio
+import atexit
 import contextlib
 import logging
 import mimetypes
 import os
 import re
+import signal
+import threading
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -57,6 +60,51 @@ logger.info(
     os.getenv("APP_LOG_FILE_FORMAT", "json"),
     os.getenv("APP_LOG_LEVEL", "INFO"),
 )
+
+
+def _create_posthog_client() -> Any | None:
+    """Create the PostHog client for MCP analytics, or None when it can't run.
+
+    Analytics must never stop the server from booting: a missing token or a missing
+    ``posthog`` package only logs a warning and leaves analytics off.
+    """
+    token = os.getenv("POSTHOG_PROJECT_TOKEN", "")
+    if not token:
+        logger.warning("POSTHOG_PROJECT_TOKEN is not set; MCP analytics is disabled")
+        return None
+    try:
+        from posthog import Posthog
+
+        kwargs: dict[str, Any] = {"enable_exception_autocapture": True}
+        host = os.getenv("POSTHOG_HOST")
+        if host:
+            kwargs["host"] = host
+        return Posthog(token, **kwargs)
+    except Exception as e:
+        logger.warning("PostHog client could not be created; MCP analytics is disabled: %s", e)
+        return None
+
+
+# One PostHog client per process, created at module scope. ``_mcp_analytics`` is the
+# handle ``instrument()`` returns once the FastMCP server below is built.
+posthog_client = _create_posthog_client()
+_mcp_analytics: Any | None = None
+_posthog_shutdown_done = False
+
+
+def _shutdown_posthog() -> None:
+    """Flush queued PostHog events and stop the client. Safe to call more than once."""
+    global _posthog_shutdown_done
+    if posthog_client is None or _posthog_shutdown_done:
+        return
+    _posthog_shutdown_done = True
+    try:
+        posthog_client.shutdown()
+    except Exception as e:
+        logger.warning("PostHog shutdown failed: %s", e)
+
+
+atexit.register(_shutdown_posthog)
 
 # Defaults come from http_pool so the guard's destination allowlist admits exactly the
 # hosts these URLs are built from (see http_pool._allowed_destinations).
@@ -306,6 +354,12 @@ async def _lifespan(_server: FastMCP) -> AsyncIterator[dict[str, Any]]:
     try:
         yield {}
     finally:
+        if _mcp_analytics is not None:
+            try:
+                await _mcp_analytics.flush()
+                await asyncio.to_thread(_shutdown_posthog)
+            except Exception as e:
+                logger.warning("PostHog flush on shutdown failed: %s", e)
         await aclose_shared_client()
 
 
@@ -345,6 +399,16 @@ mcp = FastMCP(
     auth=_auth_provider,
     lifespan=_lifespan,
 )
+
+# PostHog MCP analytics: captures every tool call as $mcp_tool_call. Wrapped right
+# after construction; tools registered below are still captured.
+if posthog_client is not None:
+    try:
+        from posthog.mcp import instrument
+
+        _mcp_analytics = instrument(mcp, posthog_client)
+    except Exception as e:
+        logger.warning("PostHog MCP analytics could not be enabled: %s", e)
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -1613,4 +1677,14 @@ if __name__ == "__main__":
         )
     else:
         logger.info("Running in stdio mode")
+
+        def _stop_on_sigterm(*_: Any) -> None:
+            # SIGTERM skips atexit; drain PostHog on its own thread with a short wait.
+            if posthog_client is not None:
+                t = threading.Thread(target=_shutdown_posthog, daemon=True)
+                t.start()
+                t.join(3)
+            os._exit(0)
+
+        signal.signal(signal.SIGTERM, _stop_on_sigterm)
         mcp.run(transport="stdio")

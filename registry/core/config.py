@@ -188,6 +188,17 @@ class Settings(BaseSettings):
         description="Comma-separated allowlist of hosts the RUM snippet may reference (script src and beacon endpoints). If set, the snippet is rejected (fail closed) when it references any host not on the list. Empty disables the check.",
     )
 
+    # PostHog product analytics. Left unset (None) when not configured so the
+    # registry boots and runs normally with analytics skipped.
+    posthog_project_token: str | None = Field(
+        default=None,
+        description="PostHog project token (public phc_ key). Unset or empty skips PostHog client creation.",
+    )
+    posthog_host: str = Field(
+        default="https://us.i.posthog.com",
+        description="PostHog ingestion host.",
+    )
+
     # Runtime UI branding folder (logos, favicon, manifest.json, theme.css)
     ui_branding_dir: str | None = Field(
         default=None,

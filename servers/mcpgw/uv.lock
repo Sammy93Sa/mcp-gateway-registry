@@ -7,7 +7,6 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-11-16T20:52:02Z"
 
 [options.exclude-newer-package]
 certifi = "2026-10-22T00:00:00Z"
@@ -371,6 +370,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/49/5d/cee0096dd8c5ad13ce516599c4823637d0107643666a03ddc43a9580391f/cyclopts-5.5.2.tar.gz", hash = "sha256:c0339b7ddd7b1c886f13bb8b68a6a65aa7144d3027f1d0e290be514b8fe1589b", size = 258336, upload-time = "2026-11-16T16:26:28.322Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7a/b2/be66b75ce0a3ccc7aa3601c9e7f9cd0fbad4301183fc7105c6b9faebeaeb/cyclopts-5.5.2-py3-none-any.whl", hash = "sha256:4fbe863ebace1c65dafc6520c82217915b103d27fbd1d8fcd168f2abcca3a12a", size = 301206, upload-time = "2026-11-16T16:26:26.615Z" },
+]
+
+[[package]]
+name = "distro"
+version = "1.9.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fc/f8/98eea607f65de6527f8a2e8885fc8015d3e6f5775df186e443e0964a11c3/distro-1.9.0.tar.gz", hash = "sha256:2fa77c6fd8940f116ee1d6b94a2f90b13b5ea8d019b98bc8bafdcabcdd9bdbed", size = 60722, upload-time = "2023-12-24T09:54:32.31Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/12/b3/231ffd4ab1fc9d679809f356cebee130ac7daa00d6d6f3206dd4fd137e9e/distro-1.9.0-py3-none-any.whl", hash = "sha256:7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2", size = 20277, upload-time = "2023-12-24T09:54:30.421Z" },
 ]
 
 [[package]]
@@ -751,6 +759,7 @@ dependencies = [
     { name = "opentelemetry-instrumentation-pymongo" },
     { name = "opentelemetry-propagator-b3" },
     { name = "opentelemetry-sdk" },
+    { name = "posthog" },
     { name = "pydantic" },
     { name = "python-dotenv" },
 ]
@@ -773,6 +782,7 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-pymongo", specifier = ">=0.62b1" },
     { name = "opentelemetry-propagator-b3", specifier = ">=1.41.1" },
     { name = "opentelemetry-sdk", specifier = ">=1.41.1" },
+    { name = "posthog", specifier = ">=8.15.2" },
     { name = "pydantic", specifier = ">=2.11.3" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
 ]
@@ -1128,6 +1138,20 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d7/9a/8475be631fb33ca1466915e70fd594c42a4e84b512db650eaa14f90fe75d/platformdirs-4.14.5.tar.gz", hash = "sha256:32e9921db7385aa8169bee4fe9501923e5715ba9fb7ea3b9c69b0d8e0639f7a1", size = 71464, upload-time = "2026-11-04T16:54:50.358Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7c/ae/ecbbbfd0e4343a6a521d49b3c8656fb4643dee2a4f6eaf941cf3280391a8/platformdirs-4.14.5-py3-none-any.whl", hash = "sha256:8e778c6fa421516f4d3369449f8df3b0e1b72c0e0005fe88e3ec772d0a14e750", size = 35402, upload-time = "2026-11-04T16:54:48.875Z" },
+]
+
+[[package]]
+name = "posthog"
+version = "8.15.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "distro" },
+    { name = "requests" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f1/39/fd1eeb6b80e8f436b7f0179e117d4478f12ab892f8a5bb55dbaf0375e963/posthog-8.15.2.tar.gz", hash = "sha256:2aa435ee73065eac621c9a3cd2b1afe2e6588d4955667665370c3871cc1cc8e1", size = 592169, upload-time = "2026-12-08T20:14:55.428Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c2/05/2e73fee40b1ef448a4855c1757d0b4989e149ecb88cf77b04b4844cc15ef/posthog-8.15.2-py3-none-any.whl", hash = "sha256:1fac77761af6899b3c0e5e86d5d4f98a0c94e3a8825374881ae53eb6c12c3a4d", size = 674138, upload-time = "2026-12-08T20:14:53.596Z" },
 ]
 
 [[package]]

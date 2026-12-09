@@ -27,6 +27,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import JSONResponse
+from posthog import Posthog
 from pydantic import BaseModel, ValidationError
 
 from ..audit import set_audit_action
@@ -38,6 +39,7 @@ from ..auth.resource_binding import normalize_request_path
 from ..common.log_redaction import redact_headers, redact_mapping, redact_url
 from ..core.config import settings
 from ..core.metrics import ASSET_ID_SUPPLIED_TOTAL
+from ..core.posthog_client import get_posthog
 from ..exceptions import AssetIdConflictError, UrlValidationError
 from ..repositories.factory import get_search_repository
 from ..repositories.interfaces import SearchRepositoryBase
@@ -1178,6 +1180,7 @@ async def register_agent(
     http_request: Request,
     request: AgentRegistrationRequest,
     user_context: Annotated[dict, Depends(nginx_proxied_auth)],
+    posthog_client: Annotated[Posthog | None, Depends(get_posthog)] = None,
     _csrf: Annotated[None, Depends(verify_csrf_token_flexible)] = None,
 ):
     """
@@ -1480,6 +1483,15 @@ async def register_agent(
             performed_by=user_context["username"],
         )
     )
+
+    if posthog_client:
+        posthog_client.capture(
+            "agent_registered",
+            properties={
+                "num_skills": len(agent_card.skills),
+                "is_enabled": is_enabled,
+            },
+        )
 
     return JSONResponse(
         status_code=status.HTTP_201_CREATED,
@@ -1795,6 +1807,7 @@ async def rate_agent(
     path: str,
     rating_request: RatingRequest,
     user_context: Annotated[dict, Depends(nginx_proxied_auth)],
+    posthog_client: Annotated[Posthog | None, Depends(get_posthog)] = None,
     _csrf: Annotated[None, Depends(verify_csrf_token_flexible)] = None,
 ):
     """Save integer ratings to agent card."""
@@ -1840,6 +1853,12 @@ async def rate_agent(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to save rating",
+        )
+
+    if posthog_client:
+        posthog_client.capture(
+            "agent_rated",
+            properties={"rating": rating_request.rating, "average_rating": avg_rating},
         )
 
     return {

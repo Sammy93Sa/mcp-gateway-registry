@@ -1034,6 +1034,9 @@ services:
       - OTEL_EXPORTER_OTLP_PROTOCOL=${OTEL_EXPORTER_OTLP_PROTOCOL:-grpc}
       - OTEL_EXPORTER_OTLP_HEADERS=${OTEL_EXPORTER_OTLP_HEADERS:-}
       - OTEL_SERVICE_NAME=mcp-mcpgw
+      # PostHog MCP analytics for mcpgw (optional; analytics stays off when the token is empty)
+      - POSTHOG_PROJECT_TOKEN=${POSTHOG_PROJECT_TOKEN:-}
+      - POSTHOG_HOST=${POSTHOG_HOST:-}
       # Debug only: log the raw user search query. Off by default (queries can carry PII).
       - SEARCH_LOG_QUERY_TEXT=${SEARCH_LOG_QUERY_TEXT:-false}
       # Egress httpx client connection pooling (mcpgw registry API + Keycloak
