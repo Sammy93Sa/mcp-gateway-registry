@@ -51,6 +51,7 @@ Environment Variables:
 import argparse
 import ast
 import asyncio
+import atexit
 import json
 import logging
 import operator as _operator
@@ -60,6 +61,7 @@ import ssl
 import sys
 import threading
 import time
+import uuid
 from datetime import (
     UTC,
     datetime,
@@ -79,6 +81,8 @@ from langchain_anthropic import ChatAnthropic
 from langchain_aws import ChatBedrock
 from langchain_core.tools import tool
 from langgraph.prebuilt import create_react_agent
+from posthog import Posthog
+from posthog.ai.langchain import CallbackHandler
 from mcp import Client
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
@@ -96,6 +100,23 @@ logging.basicConfig(
 
 # Get logger
 logger = logging.getLogger(__name__)
+
+# PostHog AI Observability. The token and host come from the environment; without a
+# token the agent runs normally and records nothing.
+if os.environ.get("POSTHOG_PROJECT_TOKEN"):
+    posthog_client: Posthog | None = Posthog(
+        os.environ["POSTHOG_PROJECT_TOKEN"],
+        host=os.environ.get("POSTHOG_HOST"),
+        privacy_mode=False,
+    )
+    atexit.register(posthog_client.shutdown)
+else:
+    posthog_client = None
+    logger.warning(
+        "POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, "
+        "this causes events to be silently missed. This error stops appearing once "
+        "POSTHOG_PROJECT_TOKEN is configured"
+    )
 
 # The MCP SDK's own HTTP client defaults (mcp.shared._httpx_utils).
 SDK_DEFAULT_TIMEOUT_SECONDS: float = 30.0
@@ -980,6 +1001,8 @@ class InteractiveAgent:
         self.system_prompt = system_prompt
         self.verbose = verbose
         self.conversation_history: list[dict[str, str]] = []
+        # One session per conversation: it ends when the history is cleared.
+        self.session_id = str(uuid.uuid4())
 
     async def process_message(
         self,
@@ -995,8 +1018,20 @@ class InteractiveAgent:
         if show_progress:
             spinner = ProgressSpinner().start()
 
+        # One trace per turn, shared by every model call and tool run in it.
+        config: dict[str, Any] = {}
+        if posthog_client:
+            config["callbacks"] = [
+                CallbackHandler(
+                    client=posthog_client,
+                    trace_id=str(uuid.uuid4()),
+                    properties={"$ai_session_id": self.session_id},
+                    privacy_mode=False,
+                )
+            ]
+
         try:
-            response = await self.agent.ainvoke({"messages": messages})
+            response = await self.agent.ainvoke({"messages": messages}, config=config)
         finally:
             if spinner:
                 spinner.stop()
@@ -1031,6 +1066,7 @@ class InteractiveAgent:
 
                 if user_input.lower() in ["clear", "reset"]:
                     self.conversation_history = []
+                    self.session_id = str(uuid.uuid4())
                     print("History cleared.")
                     continue
 

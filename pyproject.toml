@@ -79,6 +79,7 @@ dependencies = [
     "opentelemetry-instrumentation-pymongo>=0.64b0",
     "opentelemetry-propagator-b3>=1.41.1",
     "hvac>=2.0.0",  # OpenBao/Vault client for the egress credential vault  # pragma: allowlist secret
+    "posthog>=8,<9",
 ]
 
 [project.optional-dependencies]

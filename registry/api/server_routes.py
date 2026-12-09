@@ -19,6 +19,7 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from posthog import Posthog
 from pydantic import BaseModel
 
 from ..audit import set_audit_action
@@ -45,6 +46,8 @@ from ..constants import VALID_AUTH_SCHEMES, DeploymentType, HealthStatus
 from ..core.config import DeploymentMode, settings
 from ..core.mcp_apps import count_mcp_app_tools
 from ..core.metrics import ASSET_ID_SUPPLIED_TOTAL
+from ..core.posthog_client import get_posthog
+from ..core.posthog_logs import posthog_logger
 from ..core.schemas import (
     AuthCredentialUpdateRequest,
     OAuthBackendConfigRequest,
@@ -1926,6 +1929,7 @@ async def register_service(
     oauth_client_id: Annotated[str | None, Form()] = None,
     append_mcp_path: Annotated[bool | None, Form()] = None,
     user_context: Annotated[dict, Depends(enhanced_auth)] = None,
+    posthog_client: Annotated[Posthog | None, Depends(get_posthog)] = None,
     _csrf: Annotated[None, Depends(verify_csrf_token_flexible)] = None,
 ):
     """Register a new service (requires register_service UI permission).
@@ -2198,6 +2202,19 @@ async def register_service(
                 "service": strip_credentials_from_dict(server_entry),
                 "is_new_version": True,
                 "existing_version": result.get("existing_version"),
+            },
+        )
+
+    if posthog_client:
+        posthog_client.capture(
+            "server_registered",
+            properties={
+                "deployment": deployment,
+                "auth_scheme": server_entry.get("auth_scheme", "none"),
+                "visibility": visibility,
+                "num_tools": server_entry.get("num_tools", 0),
+                "is_new_version": False,
+                "source": "ui",
             },
         )
 
@@ -4568,6 +4585,7 @@ async def register_service_api(
     allowed_groups: Annotated[str | None, Form()] = None,
     oauth_client_id: Annotated[str | None, Form()] = None,
     append_mcp_path: Annotated[bool | None, Form()] = None,
+    posthog_client: Annotated[Posthog | None, Depends(get_posthog)] = None,
     _csrf: Annotated[None, Depends(verify_csrf_token_flexible)] = None,
 ):
     """Register a service via JWT Bearer Token authentication (External API).
@@ -5033,6 +5051,29 @@ async def register_service_api(
                 f"enable via POST /api/servers/toggle (or the Dashboard) before "
                 f"it appears in default search results or the gateway route."
             )
+
+        if posthog_client:
+            posthog_client.capture(
+                "server_registered",
+                properties={
+                    "deployment": deployment,
+                    "auth_scheme": server_entry.get("auth_scheme", "none"),
+                    "visibility": visibility,
+                    "num_tools": server_entry.get("num_tools", 0),
+                    "is_new_version": is_new_version,
+                    "is_overwrite": bool(existing_server and overwrite),
+                    "source": "api",
+                },
+            )
+
+        posthog_logger.info(
+            "server_registered_via_api",
+            extra={
+                "deployment": deployment,
+                "num_tools": server_entry.get("num_tools", 0),
+                "is_new_version": is_new_version,
+            },
+        )
 
         # Security scan (skipped for local stdio servers), health check and
         # registration webhook, shared with OpenAPI MCP servers (issue #2022).
@@ -5800,6 +5841,7 @@ async def toggle_service_api(
     path: Annotated[str, Form()],
     new_state: Annotated[bool, Form()],
     user_context: Annotated[dict, Depends(nginx_proxied_auth)] = None,
+    posthog_client: Annotated[Posthog | None, Depends(get_posthog)] = None,
     _csrf: Annotated[None, Depends(verify_csrf_token_flexible)] = None,
 ):
     """
@@ -5884,6 +5926,12 @@ async def toggle_service_api(
         f"Toggled '{server_info['server_name']}' ({path}) to {new_state} by user '{user_context.get('username')}'"
     )
 
+    if posthog_client:
+        posthog_client.capture(
+            "server_toggled",
+            properties={"new_enabled_state": new_state, "num_tools": server_info.get("num_tools", 0)},
+        )
+
     # If enabling, perform immediate health check. Use health_status to avoid
     # shadowing fastapi.status (imported at module level).
     health_status = "disabled"
@@ -5938,6 +5986,7 @@ async def remove_service_api(
     request: Request,
     path: Annotated[str, Form()],
     user_context: Annotated[dict, Depends(nginx_proxied_auth)] = None,
+    posthog_client: Annotated[Posthog | None, Depends(get_posthog)] = None,
     _csrf: Annotated[None, Depends(verify_csrf_token_flexible)] = None,
 ):
     """
@@ -6063,6 +6112,15 @@ async def remove_service_api(
     from ..services.server_lifecycle import clean_up_removed_server
 
     await clean_up_removed_server(path, server_info, user_context.get("username"))
+
+    if posthog_client:
+        posthog_client.capture(
+            "server_removed",
+            properties={
+                "deployment": server_info.get("deployment", "remote"),
+                "num_tools": server_info.get("num_tools", 0),
+            },
+        )
 
     return JSONResponse(
         status_code=200,

@@ -28,6 +28,48 @@ logger = logging.getLogger(__name__)
 # Initialize session signer
 signer = URLSafeTimedSerializer(settings.secret_key)
 
+# (distinct_id, person properties) pairs already sent to PostHog by this process,
+# so person properties are set once per user instead of on every request.
+_POSTHOG_PERSON_CACHE_MAX = 10_000
+_posthog_person_sent: set[tuple[str, tuple[tuple[str, Any], ...]]] = set()
+
+
+def _identify_posthog_user(request: Request, user_context: dict[str, Any]) -> None:
+    """Attribute everything this request reports to PostHog to the authenticated user.
+
+    Binds the user's stable id (the authenticated ``username``) to the PostHog
+    context that ``PosthogASGIMiddleware`` opened for the request, so captured
+    events and exceptions inherit it. Person properties (which may hold PII such
+    as the email) are set on the person, once per process, never on events.
+    Never raises and is a no-op when PostHog is not configured.
+    """
+    try:
+        client = getattr(request.app.state, "posthog", None)
+        distinct_id = user_context.get("username")
+        if client is None or not distinct_id or not isinstance(distinct_id, str):
+            return
+
+        client.identify_context(distinct_id)
+
+        properties: dict[str, Any] = {
+            "username": distinct_id,
+            "auth_method": user_context.get("auth_method") or "",
+            "provider": user_context.get("provider") or "",
+            "is_admin": bool(user_context.get("is_admin")),
+        }
+        if user_context.get("email"):
+            properties["email"] = user_context["email"]
+
+        key = (distinct_id, tuple(sorted(properties.items())))
+        if key in _posthog_person_sent:
+            return
+        if len(_posthog_person_sent) >= _POSTHOG_PERSON_CACHE_MAX:
+            _posthog_person_sent.clear()
+        _posthog_person_sent.add(key)
+        client.set(distinct_id=distinct_id, properties=properties)
+    except Exception as e:
+        logger.debug(f"PostHog identify skipped: {type(e).__name__}")
+
 
 async def resolve_session_from_cookie(
     cookie_value: str | None,
@@ -793,6 +835,7 @@ async def enhanced_auth(
 
     # Set user context on request state for audit logging middleware
     request.state.user_context = user_context
+    _identify_posthog_user(request, user_context)
 
     logger.debug(f"Enhanced auth context for {username}: {redact_mapping(user_context)}")
     return user_context
@@ -894,6 +937,7 @@ async def nginx_proxied_auth(
     if x_internal_token:
         user_context = await _context_from_internal_token(request, x_internal_token)
         request.state.user_context = user_context
+        _identify_posthog_user(request, user_context)
         logger.debug(
             f"signed-token auth context for {user_context.get('username')} "
             f"(is_admin={user_context['is_admin']})"
